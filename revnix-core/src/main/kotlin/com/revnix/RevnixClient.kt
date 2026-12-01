@@ -49,12 +49,12 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import okio.ByteString.Companion.decodeBase64
 import okio.ByteString.Companion.encodeUtf8
 
@@ -330,18 +330,28 @@ public class RevnixClient internal constructor(
         nowMs: Long,
         timeoutMs: Long? = null,
     ): CustomerEntitlements {
-        var headers: Headers? = null
-        val raw = request("GET", listOf("v1", "customers", cid, "entitlements"), timeoutMs = timeoutMs) {
-            headers = it
+        var response: Response? = null
+        val stored = config.storage.get(cacheKey(cid))?.let {
+            runCatching { json.decodeFromString(SignedCacheEntry.serializer(), it) }.getOrNull()
         }
+        val sentEtag = stored?.etag?.takeIf { cacheEntry(cid) != null }
+        var raw = request(
+            "GET", listOf("v1", "customers", cid, "entitlements"),
+            timeoutMs = timeoutMs, ifNoneMatch = sentEtag,
+        ) { response = it }
+        val headers = response?.headers
+        val notModified = sentEtag != null && response?.code == 304
+        if (notModified) raw = stored?.body ?: raw
         val signedAt = headers?.get("Revnix-Signed-At")
         val signature = headers?.get("Revnix-Signature")
         if (signedAt == null || signature == null || !isValidSignature(raw, signedAt, signature, cid)) {
+            if (notModified && stored != null) storeCacheEntry(stored.copy(etag = null), cid)
             throw RevnixError.BadResponse("unsigned or invalid entitlements signature")
         }
         val snapshot = decode(CustomerEntitlements.serializer(), raw)
             .copy(stale = false, fetchedAt = nowMs)
-        storeCacheEntry(SignedCacheEntry(raw, signedAt, signature, nowMs), cid)
+        val etag = (headers?.get("ETag") ?: stored?.etag.takeIf { notModified })?.takeIf { ETAG_FORMAT.matches(it) }
+        storeCacheEntry(SignedCacheEntry(raw, signedAt, signature, nowMs, etag), cid)
         return snapshot
     }
 
@@ -1589,7 +1599,8 @@ public class RevnixClient internal constructor(
         query: Map<String, String> = emptyMap(),
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Long? = null,
-        onHeaders: ((Headers) -> Unit)? = null,
+        ifNoneMatch: String? = null,
+        onResponse: ((Response) -> Unit)? = null,
     ): String = withContext(Dispatchers.IO) {
         val url = config.baseUrl.toHttpUrl().newBuilder().apply {
             segments.forEach { addPathSegment(it) }
@@ -1601,6 +1612,7 @@ public class RevnixClient internal constructor(
             .header("Authorization", "Bearer ${config.apiKey}")
             .header("X-Revnix-SDK", "revnix-kotlin/$SDK_VERSION")
         headers.forEach { (name, value) -> builder.header(name, value) }
+        ifNoneMatch?.let { builder.header("If-None-Match", it) }
 
         if (bgFailures > 0) {
             // Server-visible client pain with zero app wiring.
@@ -1629,13 +1641,13 @@ public class RevnixClient internal constructor(
         try {
             client.newCall(builder.build()).execute().use {
                 val text = it.body?.string().orEmpty()
-                if (!it.isSuccessful) {
+                if (!it.isSuccessful && !(ifNoneMatch != null && it.code == 304)) {
                     val message = runCatching {
                         json.parseToJsonElement(text).jsonObject["error"]?.jsonPrimitive?.content
                     }.getOrNull().orEmpty()
                     throw RevnixError.fromHttp(it.code, message, it.header("Retry-After"))
                 }
-                onHeaders?.invoke(it.headers)
+                onResponse?.invoke(it)
                 text
             }
         } catch (err: InterruptedIOException) {
@@ -1667,6 +1679,7 @@ public class RevnixClient internal constructor(
         val signedAt: String,
         val signature: String,
         val fetchedAt: Long,
+        val etag: String? = null,
     )
 
     @Serializable
@@ -1710,6 +1723,7 @@ public class RevnixClient internal constructor(
     private val queueSerializer = ListSerializer(QueuedPurchase.serializer())
     private val eventQueueSerializer = ListSerializer(QueuedEvent.serializer())
 
+    private val ETAG_FORMAT = Regex("(W/)?\"[0-9a-f]{32}\"")
     private fun cacheKey(cid: String) = "revnix.ent.$cid"
     private fun placementKey(key: String) = "revnix.placement.$key"
     private fun placementFetchedAtKey(key: String) = "revnix.placementAt.$key"
