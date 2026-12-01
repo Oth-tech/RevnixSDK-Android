@@ -13,6 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -437,6 +438,166 @@ class RevnixClientTest {
         assertEquals(true, served.entitlements.first().isActive)
         assertEquals(before, storage.get(key))
         assertNotNull(client.cachedEntitlements())
+    }
+
+    private val etag = "\"" + "a".repeat(32) + "\""
+    private val rotatedEtag = "\"" + "b".repeat(32) + "\""
+
+    private fun notModified(cid: (RecordedRequest) -> String = ::entitlementsCid, signedBody: String = entitlementsBody) =
+        { request: RecordedRequest ->
+            MockResponse().setResponseCode(304).setHeader("ETag", etag).apply {
+                signatureHeaders(signedBody, cid(request)).forEach { (k, v) -> setHeader(k, v) }
+            }
+        }
+
+    @Test
+    fun `a stored etag is sent as If-None-Match on the next fetch`() = runBlocking {
+        val seen = mutableListOf<String?>()
+        route("/entitlements" to { seen += it.getHeader("If-None-Match"); json(200, entitlementsBody, mapOf("ETag" to etag)) })
+        val client = makeClient(entitlementsTtl = Duration.ZERO)
+        client.entitlements()
+        client.entitlements()
+        assertEquals(listOf(null, etag), seen)
+    }
+
+    @Test
+    fun `a validly signed 304 serves the stored body as fresh and keeps the etag`() = runBlocking {
+        val calls = AtomicInteger(0)
+        route("/entitlements" to { if (calls.getAndIncrement() == 0) json(200, entitlementsBody, mapOf("ETag" to etag)) else notModified()(it) })
+        val storage = MemoryStorage()
+        val clock = TestClock(System.currentTimeMillis())
+        val client = makeClient(now = clock::now, storage = storage, entitlementsTtl = Duration.ZERO)
+        client.entitlements()
+        val key = "revnix.ent.${client.customerId()}"
+        val before = Json.parseToJsonElement(storage.get(key)!!).jsonObject
+        Thread.sleep(5)
+        clock.advance(1000)
+        val served = client.entitlements()
+        assertEquals(false, served.stale)
+        assertEquals(true, served.entitlements.first().isActive)
+        val after = Json.parseToJsonElement(storage.get(key)!!).jsonObject
+        assertEquals(before.getValue("body"), after.getValue("body"))
+        assertEquals(JsonPrimitive(etag), after.getValue("etag"))
+        assertNotEquals(before.getValue("signedAt"), after.getValue("signedAt"))
+        assertTrue(after.getValue("fetchedAt").jsonPrimitive.long > before.getValue("fetchedAt").jsonPrimitive.long)
+    }
+
+    @Test
+    fun `a 200 with an empty body is not treated as a 304`() = runBlocking {
+        val calls = AtomicInteger(0)
+        route("/entitlements" to {
+            if (calls.getAndIncrement() == 0) json(200, entitlementsBody, mapOf("ETag" to etag))
+            else MockResponse().setResponseCode(200).apply {
+                signatureHeaders(entitlementsBody, entitlementsCid(it)).forEach { (k, v) -> setHeader(k, v) }
+            }
+        })
+        val client = makeClient(entitlementsTtl = Duration.ZERO)
+        client.entitlements()
+        assertEquals(true, client.entitlements().stale)
+    }
+
+    @Test
+    fun `a failing 304 drops the etag so the next fetch is a full read`() = runBlocking {
+        val seen = mutableListOf<String?>()
+        val calls = AtomicInteger(0)
+        route("/entitlements" to {
+            seen += it.getHeader("If-None-Match")
+            when (calls.getAndIncrement()) {
+                0 -> json(200, entitlementsBody, mapOf("ETag" to etag))
+                1 -> MockResponse().setResponseCode(304).setHeader("ETag", etag)
+                else -> json(200, entitlementsBody, mapOf("ETag" to etag))
+            }
+        })
+        val client = makeClient(entitlementsTtl = Duration.ZERO)
+        client.entitlements()
+        assertEquals(true, client.entitlements().stale)
+        assertEquals(false, client.entitlements().stale)
+        assertEquals(listOf<String?>(null, etag, null), seen)
+    }
+
+    @Test
+    fun `a malformed etag is never stored or sent`() = runBlocking {
+        val seen = mutableListOf<String?>()
+        route("/entitlements" to { seen += it.getHeader("If-None-Match"); json(200, entitlementsBody, mapOf("ETag" to "\"abc\"")) })
+        val client = makeClient(entitlementsTtl = Duration.ZERO)
+        client.entitlements()
+        client.entitlements()
+        assertEquals(listOf<String?>(null, null), seen)
+    }
+
+    @Test
+    fun `a weak etag from a 200 is stored and sent as received`() = runBlocking {
+        val seen = mutableListOf<String?>()
+        route("/entitlements" to { seen += it.getHeader("If-None-Match"); json(200, entitlementsBody, mapOf("ETag" to "W/$etag")) })
+        val client = makeClient(entitlementsTtl = Duration.ZERO)
+        client.entitlements()
+        client.entitlements()
+        assertEquals(listOf<String?>(null, "W/$etag"), seen)
+    }
+
+    @Test
+    fun `a rotated etag from a 200 is sent on the following fetch`() = runBlocking {
+        val seen = mutableListOf<String?>()
+        val calls = AtomicInteger(0)
+        route("/entitlements" to {
+            seen += it.getHeader("If-None-Match")
+            json(200, entitlementsBody, mapOf("ETag" to if (calls.getAndIncrement() == 0) etag else rotatedEtag))
+        })
+        val client = makeClient(entitlementsTtl = Duration.ZERO)
+        client.entitlements()
+        client.entitlements()
+        client.entitlements()
+        assertEquals(listOf<String?>(null, etag, rotatedEtag), seen)
+    }
+
+    @Test
+    fun `a 304 on a request without If-None-Match is still an error`() = runBlocking {
+        route("/offering" to { MockResponse().setResponseCode(304) })
+        val client = makeClient()
+        assertEquals(304, assertFailsWith<RevnixError.Invalid> { client.resolvePlacement("main") }.status)
+    }
+
+    @Test
+    fun `a 304 with a bad or missing signature fails like a badly signed 200`() = runBlocking {
+        listOf<(RecordedRequest) -> MockResponse>(
+            { MockResponse().setResponseCode(304).setHeader("ETag", etag) },
+            notModified(signedBody = "tampered"),
+        ).forEach { bad ->
+            val calls = AtomicInteger(0)
+            route("/entitlements" to { if (calls.getAndIncrement() == 0) json(200, entitlementsBody, mapOf("ETag" to etag)) else bad(it) })
+            val storage = MemoryStorage()
+            val client = makeClient(storage = storage, entitlementsTtl = Duration.ZERO)
+            client.entitlements()
+            val key = "revnix.ent.${client.customerId()}"
+            val before = storage.get(key)
+            assertEquals(true, client.entitlements().stale)
+            assertEquals(JsonObject(Json.parseToJsonElement(before!!).jsonObject - "etag"), Json.parseToJsonElement(storage.get(key)!!))
+        }
+    }
+
+    @Test
+    fun `a tampered stored body sends no If-None-Match and a 200 repairs the record`() = runBlocking {
+        val seen = mutableListOf<String?>()
+        route("/entitlements" to { seen += it.getHeader("If-None-Match"); json(200, entitlementsBody, mapOf("ETag" to etag)) })
+        val storage = MemoryStorage()
+        val client = makeClient(storage = storage, entitlementsTtl = Duration.ZERO)
+        client.entitlements()
+        editCacheEntry(storage, client.customerId()) { mapOf("body" to JsonPrimitive("tampered")) }
+        client.entitlements()
+        assertEquals(listOf<String?>(null, null), seen)
+        client.entitlements()
+        assertNotNull(client.cachedEntitlements())
+        assertEquals(etag, seen.last())
+    }
+
+    @Test
+    fun `a stored record without an etag sends no If-None-Match`() = runBlocking {
+        val seen = mutableListOf<String?>()
+        route("/entitlements" to { seen += it.getHeader("If-None-Match"); json(200, entitlementsBody) })
+        val client = makeClient(entitlementsTtl = Duration.ZERO)
+        client.entitlements()
+        client.entitlements()
+        assertEquals(listOf<String?>(null, null), seen)
     }
 
     @Test
