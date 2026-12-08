@@ -36,7 +36,7 @@ Requires Android minSdk 24 and JDK 17.
 |---|---|
 | `revnix-core` | Pure JVM client: entitlements, cache policy, purchases, retry queue. No Android dependency, so the resilience matrix runs as a plain JVM test task. |
 | `revnix-android` | Play Billing 8 glue (`PlayBillingConnector`), install referrer readers (`InstallReferrers`, `PlayInstallReferrer`), `AndroidStorage`, `AndroidLifecycle`, `AndroidDeviceFacts` (app version, debuggable flag, reinstall `deviceKey`), and the `RevnixPaywallView` renderer. |
-| `revnix-kmp` | Kotlin Multiplatform build of the same client: identical resilience policy, but only entitlements, purchases and the retry queue, `resolvePlacement`, `registerInstall`, `logPaywallShown` and `resolveDeepLink`. No deep links (`handleDeepLink`, `getLastDeepLink`, deferred links), no install referrer, no attribution read-back, no ad revenue, no `setAttributes`, no paywall close or interaction events, no implicit placements and no paywall view. Ktor transport instead of OkHttp. Targets `jvm`, `androidTarget`, `iosX64`, `iosArm64`, `iosSimulatorArm64`. Use it from a shared KMP module; use `revnix-core` + `revnix-android` from an Android-only app. |
+| `revnix-kmp` | Kotlin Multiplatform build of the same client: identical resilience policy, but only entitlements, purchases and the retry queue, `resolvePlacement`, `registerInstall`, `logPaywallShown` and `resolveDeepLink`. No deep links (`handleDeepLink`, `getLastDeepLink`, deferred links), no install referrer, no attribution read-back, no ad revenue, no custom events (`track`), no `setAttributes`, no `identify`, no `flags`, no `setAttribution`/`setPushToken`, no `preload`/`flushEvents`, no paywall close or interaction events, no implicit placements and no paywall view. Ktor transport instead of OkHttp. Targets `jvm`, `androidTarget`, `iosX64`, `iosArm64`, `iosSimulatorArm64`. Use it from a shared KMP module; use `revnix-core` + `revnix-android` from an Android-only app. |
 
 Also public, for less common cases:
 
@@ -250,7 +250,7 @@ client.logAdRevenue(
 It is fire-and-forget. `revenue` must be finite and > 0, otherwise nothing is
 sent. Pass `eventId` (the mediation SDK's impression id) to make retries
 idempotent. It appends `ad.revenue`, which feeds only the ROAS table on the
-Links page.
+Attribution page.
 
 ### Custom events
 
@@ -565,7 +565,7 @@ agreement with it and with the Swift port.
 | Cached snapshot | Used only if its `Revnix-Signature` verifies for this API key and customer; otherwise no cache |
 | Clock rolled back > 5 min | All inactive |
 | Repeat reads | 30 s soft TTL + in-flight coalescing |
-| Failed purchase registration | Persistent queue keyed `source:token:transactionId`, retryable failures only |
+| Failed purchase registration | Persistent queue keyed `source:token:transactionId`, retryable failures plus 401 and 404; 403, 409 and other 4xx are not queued |
 | Retry / poll delays | ±20% jitter; `Retry-After` honored |
 | Swallowed background failures | `onDiagnostic` callback; count rides `X-Revnix-Bg-Failures` |
 
