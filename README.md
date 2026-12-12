@@ -51,7 +51,7 @@ Also public, for less common cases:
 
 ```kotlin
 dependencies {
-    implementation("io.revnix:revnix-android:2.3.4")
+    implementation("io.revnix:revnix-android:2.3.5")
 }
 ```
 
