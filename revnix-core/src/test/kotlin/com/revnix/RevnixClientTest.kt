@@ -812,6 +812,41 @@ class RevnixClientTest {
     }
 
     @Test
+    fun `checkout posts the current customer id and returns the url`() = runBlocking {
+        var seen: RecordedRequest? = null
+        route("/v1/checkout" to { seen = it; json(200, """{"url":"https://checkout.stripe.com/c/pay_1"}""") })
+        val client = makeClient()
+        val url = client.checkout("pro.monthly", "https://app.example/ok", "https://app.example/no")
+        assertEquals("https://checkout.stripe.com/c/pay_1", url)
+        val req = seen!!
+        assertEquals("POST", req.method)
+        assertEquals("/v1/checkout", req.path)
+        val body = Json.parseToJsonElement(req.body.readUtf8()).jsonObject
+        assertEquals(client.customerId(), body["customerId"]!!.jsonPrimitive.content)
+        assertEquals("pro.monthly", body["productId"]!!.jsonPrimitive.content)
+        assertEquals("https://app.example/ok", body["successUrl"]!!.jsonPrimitive.content)
+        assertEquals("https://app.example/no", body["cancelUrl"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `checkout refuses an empty argument before any request`() = runBlocking {
+        val client = makeClient()
+        assertFailsWith<IllegalArgumentException> { client.checkout("", "https://a.example/ok", "https://a.example/no") }
+        assertFailsWith<IllegalArgumentException> { client.checkout("pro", "", "https://a.example/no") }
+        assertFailsWith<IllegalArgumentException> { client.checkout("pro", "https://a.example/ok", "") }
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `checkout surfaces a 409 with the server message`() = runBlocking {
+        route("/v1/checkout" to { json(409, """{"error":"This customer already has this plan.","requestId":"r1"}""") })
+        val err = assertFailsWith<RevnixError.PurchaseBlocked> {
+            makeClient().checkout("pro", "https://a.example/ok", "https://a.example/no")
+        }
+        assertEquals("This customer already has this plan.", err.message)
+    }
+
+    @Test
     fun `a 404 purchase is queued and kept by the drain while it still 404s`() = runBlocking {
         route("/purchases" to { json(404, """{"error":"unknown product"}""") })
         val client = makeClient()

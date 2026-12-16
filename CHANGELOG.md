@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `RevnixClient.checkout(productId, successUrl, cancelUrl)` starts a Stripe Checkout session and returns its URL for the app to open in a Custom Tab. Selling digital goods through a web checkout inside an Android app is subject to Google Play rules.
+
 ## 2.3.6 (2026-12-14)
 
 No SDK changes. Version moved in lockstep with revnix-app release 7d64a1a; the package contents are identical to 2.3.5.

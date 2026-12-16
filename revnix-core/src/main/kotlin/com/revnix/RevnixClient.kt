@@ -1590,6 +1590,26 @@ public class RevnixClient internal constructor(
         invalidatePlacements()
     }
 
+    /**
+     * Starts a Stripe Checkout session for [productId] and returns its URL. The
+     * SDK does not open it: show it in a Custom Tab. Selling digital goods
+     * through a web checkout inside an Android app is subject to Google Play
+     * rules.
+     */
+    public suspend fun checkout(productId: String, successUrl: String, cancelUrl: String): String {
+        require(productId.isNotEmpty()) { "productId must not be empty" }
+        require(successUrl.isNotEmpty()) { "successUrl must not be empty" }
+        require(cancelUrl.isNotEmpty()) { "cancelUrl must not be empty" }
+        val body = buildJsonObject {
+            put("customerId", JsonPrimitive(customerId()))
+            put("productId", JsonPrimitive(productId))
+            put("successUrl", JsonPrimitive(successUrl))
+            put("cancelUrl", JsonPrimitive(cancelUrl))
+        }
+        val reply = decode(JsonObject.serializer(), request("POST", listOf("v1", "checkout"), body))
+        return reply["url"]?.jsonPrimitive?.content ?: throw RevnixError.BadResponse()
+    }
+
     // MARK: - Transport
 
     private suspend fun request(
