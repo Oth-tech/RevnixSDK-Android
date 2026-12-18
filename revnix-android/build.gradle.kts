@@ -46,7 +46,7 @@ kotlin {
 dependencies {
     api(project(":revnix-core"))
     // Play Billing 8 — the mandatory line for the Aug/Nov 2026 deadlines.
-    api("com.android.billingclient:billing-ktx:8.3.0")
+    api("com.android.billingclient:billing-ktx:9.1.0")
     implementation("com.android.installreferrer:installreferrer:2.2")
     implementation("com.google.android.play:integrity:1.6.0")
     compileOnly("com.google.android.gms:play-services-ads-identifier:18.2.0")

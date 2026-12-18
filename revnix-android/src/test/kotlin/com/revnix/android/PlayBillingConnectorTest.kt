@@ -7,11 +7,14 @@ import com.android.billingclient.api.AlternativeBillingOnlyAvailabilityListener
 import com.android.billingclient.api.AlternativeBillingOnlyInformationDialogListener
 import com.android.billingclient.api.AlternativeBillingOnlyReportingDetailsListener
 import com.android.billingclient.api.BillingClient
+import com.android.billingclient.api.BillingChoiceInfoResponseListener
 import com.android.billingclient.api.BillingClientStateListener
 import com.android.billingclient.api.BillingConfigResponseListener
 import com.android.billingclient.api.BillingFlowParams
 import com.android.billingclient.api.BillingProgramAvailabilityListener
 import com.android.billingclient.api.BillingProgramReportingDetailsListener
+import com.android.billingclient.api.BillingProgramInformationDialogListener
+import com.android.billingclient.api.BillingProgramInformationDialogParams
 import com.android.billingclient.api.BillingProgramReportingDetailsParams
 import com.android.billingclient.api.BillingResult
 import com.android.billingclient.api.ConsumeParams
@@ -19,6 +22,7 @@ import com.android.billingclient.api.ConsumeResponseListener
 import com.android.billingclient.api.ExternalOfferAvailabilityListener
 import com.android.billingclient.api.ExternalOfferInformationDialogListener
 import com.android.billingclient.api.ExternalOfferReportingDetailsListener
+import com.android.billingclient.api.GetBillingChoiceInfoParams
 import com.android.billingclient.api.GetBillingConfigParams
 import com.android.billingclient.api.InAppMessageParams
 import com.android.billingclient.api.InAppMessageResponseListener
@@ -315,7 +319,11 @@ class PlayBillingConnectorTest {
         ) = unused()
         override fun createExternalOfferReportingDetailsAsync(listener: ExternalOfferReportingDetailsListener) = unused()
         override fun endConnection() = Unit
+        override fun getBillingChoiceInfoAsync(params: GetBillingChoiceInfoParams, listener: BillingChoiceInfoResponseListener) = unused()
         override fun getBillingConfigAsync(params: GetBillingConfigParams, listener: BillingConfigResponseListener) = unused()
+        override fun showBillingProgramInformationDialog(
+            activity: Activity, params: BillingProgramInformationDialogParams, listener: BillingProgramInformationDialogListener,
+        ) = unused()
         override fun isAlternativeBillingOnlyAvailableAsync(listener: AlternativeBillingOnlyAvailabilityListener) = unused()
         override fun isBillingProgramAvailableAsync(program: Int, listener: BillingProgramAvailabilityListener) = unused()
         override fun isExternalOfferAvailableAsync(listener: ExternalOfferAvailabilityListener) = unused()
