@@ -216,14 +216,14 @@ center.bind(
 container.addView(center)
 ```
 
-`onPurchase` returns true when the purchase went through. Pass `replace = true` so the offer replaces the current Play subscription instead of adding a second one; with more than one active subscription `purchase` throws a `BillingException` and nothing is bought. `packages` gives the offer's rows with store prices. `onRestore` returns how many purchases it restored; without it no restore button is drawn. The view sends these events through `track`: `cancel_started`, `cancel_reason_<id>`, `cancel_saved_<id>` and `cancel_left_<id>`. `client.cancelReasons()` returns the reasons on their own, and `showManageSubscriptions(context, productId)` opens the Play page from anywhere.
+`onPurchase` returns true when the purchase went through. Pass `replace = true` so the offer replaces the current Play subscription instead of adding a second one; with more than one active Play subscription, or none, `purchase` throws a `BillingException` and nothing is bought. `packages` gives the offer's rows with store prices. `onRestore` returns how many purchases it restored; without it no restore button is drawn. The view sends these events through `track`: `cancel_started`, `cancel_reason_<id>`, `cancel_saved_<id>` and `cancel_left_<id>`. `client.cancelReasons()` returns the reasons on their own, and `showManageSubscriptions(context, productId)` opens the Play page from anywhere.
 
 Known limits:
 
 - The screen is English only.
 - A subscriber who bought on another store or on the web is sent to Google Play's subscriptions page.
 - A subscription in billing retry or on hold counts as not active, so Cancel is hidden.
-- With more than one active subscription, `purchase(replace = true)` throws and nothing is bought.
+- With more than one active subscription, or none on Play, `purchase(replace = true)` throws and nothing is bought.
 
 ### Reporting a display you render yourself
 

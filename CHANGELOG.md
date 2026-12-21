@@ -4,7 +4,7 @@
 
 ### Added
 
-- `RevnixCustomerCenterView` shows active subscriptions, restores purchases and runs a cancel flow that can show an offer before sending the customer to Google Play. Also adds `RevnixClient.cancelReasons()`, `showManageSubscriptions(context, productId)`, a `replace` option on `PlayBillingConnector.purchase` and an `oldPurchaseToken` option on `launchPurchase` that replace the current subscription instead of adding a second one.
+- `RevnixCustomerCenterView` shows active subscriptions, restores purchases and runs a cancel flow that can show an offer before sending the customer to Google Play. Also adds `RevnixClient.cancelReasons()`, `showManageSubscriptions(context, productId)`, a `replace` option on `PlayBillingConnector.purchase` and an `oldPurchaseToken` option on `launchPurchase` that replace the current subscription instead of adding a second one. With `replace` set and no active Play subscription, `purchase` throws a `BillingException` and nothing is bought.
 
 ## 2.3.9 (2026-12-19)
 

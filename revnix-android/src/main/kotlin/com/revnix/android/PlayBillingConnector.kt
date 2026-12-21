@@ -388,6 +388,13 @@ public class PlayBillingConnector internal constructor(
 
 internal fun replacedPurchaseToken(owned: List<Purchase>, productId: String): String? {
     val active = owned.filter { it.purchaseState == Purchase.PurchaseState.PURCHASED }
+    if (active.isEmpty()) {
+        throw BillingException(
+            BillingClient.BillingResponseCode.DEVELOPER_ERROR,
+            "no active Play subscription to replace",
+            isRetryable = false,
+        )
+    }
     if (active.size > 1) {
         throw BillingException(
             BillingClient.BillingResponseCode.DEVELOPER_ERROR,
