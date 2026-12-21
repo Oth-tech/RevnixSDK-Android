@@ -846,6 +846,86 @@ class RevnixClientTest {
         assertEquals("This customer already has this plan.", err.message)
     }
 
+    private val webCode = "rvx_web_" + "a1".repeat(16)
+
+    @Test
+    fun `redeemWebPurchase posts the code from the opening link`() = runBlocking {
+        var seen: RecordedRequest? = null
+        route("/v1/web-purchases/redeem" to { seen = it; json(200, """{"customerId":"rvx_anon_x","redeemed":true}""") })
+        val client = makeClient(readYourWritesDelays = emptyList())
+        val cid = client.customerId()
+        assertTrue(client.redeemWebPurchase("northwind://open?revnix_web=$webCode"))
+        val req = seen!!
+        assertEquals("POST", req.method)
+        assertEquals("/v1/web-purchases/redeem", req.path)
+        val body = Json.parseToJsonElement(req.body.readUtf8()).jsonObject
+        assertEquals(cid, body["customerId"]!!.jsonPrimitive.content)
+        assertEquals(webCode, body["code"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `redeemWebPurchase reads a bare or encoded code`() {
+        assertEquals(webCode, RevnixClient.webPurchaseCode(" $webCode "))
+        assertEquals(webCode, RevnixClient.webPurchaseCode("https://a.test/o#revnix_web=" + webCode.replace("_", "%5F")))
+        assertEquals(webCode, RevnixClient.webPurchaseCode("myapp://open?x=1&revnix_web=$webCode&y=2"))
+    }
+
+    @Test
+    fun `redeemWebPurchase without a code is false and sends nothing`() = runBlocking {
+        val client = makeClient()
+        for (input in listOf("northwind://open", "northwind://open?revnix_web=cust-1", "northwind://open?revnix_web=%E0%A4", "northwind://open?revnix_web=%zz", "", "rvx_anon_1")) {
+            assertFalse(client.redeemWebPurchase(input), input)
+        }
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `redeemWebPurchase adopts the server's canonical id`() = runBlocking {
+        route("/v1/web-purchases/redeem" to { json(200, """{"customerId":"user-42","redeemed":false}""") })
+        val client = makeClient(readYourWritesDelays = emptyList())
+        client.customerId()
+        assertTrue(client.redeemWebPurchase(webCode))
+        assertEquals("user-42", client.customerId())
+    }
+
+    @Test
+    fun `redeemWebPurchase surfaces a 409 and keeps the customer`() = runBlocking {
+        route("/v1/web-purchases/redeem" to { json(409, """{"error":"This web purchase is already linked to another account."}""") })
+        val client = makeClient(readYourWritesDelays = listOf(1.milliseconds))
+        val before = client.customerId()
+        val err = assertFailsWith<RevnixError.PurchaseBlocked> { client.redeemWebPurchase(webCode) }
+        assertEquals("This web purchase is already linked to another account.", err.message)
+        assertEquals(1, server.requestCount)
+        assertEquals(before, client.customerId())
+    }
+
+    @Test
+    fun `redeemWebPurchase retries a 404 on the delays, then throws`() = runBlocking {
+        val notYet = """{"error":"No web purchase was found for this code."}"""
+        route("/v1/web-purchases/redeem" to onceThen(json(404, notYet)) { json(200, """{"customerId":"rvx_anon_x","redeemed":true}""") })
+        assertTrue(makeClient(readYourWritesDelays = listOf(1.milliseconds, 1.milliseconds)).redeemWebPurchase(webCode))
+        assertEquals(2, server.requestCount)
+
+        route("/v1/web-purchases/redeem" to { json(404, notYet) })
+        assertFailsWith<RevnixError.NotFound> {
+            makeClient(readYourWritesDelays = listOf(1.milliseconds, 1.milliseconds)).redeemWebPurchase(webCode)
+        }
+        assertEquals(5, server.requestCount)
+    }
+
+    @Test
+    fun `redeemWebPurchase waits for the entitlements to cover it`() = runBlocking {
+        route(
+            "/v1/web-purchases/redeem" to { json(200, """{"customerId":"cust_1","redeemed":true,"seq":9}""") },
+            "/entitlements" to onceThen(json(200, entitlementsBody)) {
+                json(200, entitlementsBody.replace("\"cursor\":7", "\"cursor\":9"))
+            },
+        )
+        val client = makeClient(readYourWritesDelays = listOf(1.milliseconds, 1.milliseconds))
+        assertTrue(client.redeemWebPurchase(webCode))
+        assertEquals(9L, client.cachedEntitlements()?.cursor)
+    }
+
     @Test
     fun `a 404 purchase is queued and kept by the drain while it still 404s`() = runBlocking {
         route("/purchases" to { json(404, """{"error":"unknown product"}""") })

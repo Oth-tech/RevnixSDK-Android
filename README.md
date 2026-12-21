@@ -36,7 +36,7 @@ Requires Android minSdk 24 and JDK 17.
 |---|---|
 | `revnix-core` | Pure JVM client: entitlements, cache policy, purchases, retry queue. No Android dependency, so the resilience matrix runs as a plain JVM test task. |
 | `revnix-android` | Play Billing 8 glue (`PlayBillingConnector`), install referrer readers (`InstallReferrers`, `PlayInstallReferrer`), `AndroidStorage`, `AndroidLifecycle`, `AndroidDeviceFacts` (app version, debuggable flag, reinstall `deviceKey`), and the `RevnixPaywallView` renderer. |
-| `revnix-kmp` | Kotlin Multiplatform build of the same client: identical resilience policy, but only entitlements, purchases and the retry queue, `resolvePlacement`, `registerInstall`, `logPaywallShown` and `resolveDeepLink`. No deep links (`handleDeepLink`, `getLastDeepLink`, deferred links), no install referrer, no attribution read-back, no ad revenue, no custom events (`track`), no `setAttributes`, no `checkout`, no `identify`, no `flags`, no `setAttribution`/`setPushToken`, no `preload`/`flushEvents`, no paywall close or interaction events, no implicit placements and no paywall view. Ktor transport instead of OkHttp. Targets `jvm`, `androidTarget`, `iosX64`, `iosArm64`, `iosSimulatorArm64`. Use it from a shared KMP module; use `revnix-core` + `revnix-android` from an Android-only app. |
+| `revnix-kmp` | Kotlin Multiplatform build of the same client: identical resilience policy, but only entitlements, purchases and the retry queue, `resolvePlacement`, `registerInstall`, `logPaywallShown` and `resolveDeepLink`. No deep links (`handleDeepLink`, `getLastDeepLink`, deferred links), no install referrer, no attribution read-back, no ad revenue, no custom events (`track`), no `setAttributes`, no `checkout`, no `redeemWebPurchase`, no `identify`, no `flags`, no `setAttribution`/`setPushToken`, no `preload`/`flushEvents`, no paywall close or interaction events, no implicit placements and no paywall view. Ktor transport instead of OkHttp. Targets `jvm`, `androidTarget`, `iosX64`, `iosArm64`, `iosSimulatorArm64`. Use it from a shared KMP module; use `revnix-core` + `revnix-android` from an Android-only app. |
 
 Also public, for less common cases:
 
@@ -89,6 +89,8 @@ appScope.launch { if (client.isEntitled("pro")) { /* … */ } }
 ```
 
 Web checkout: `client.checkout(productId, successUrl, cancelUrl)` returns a Stripe Checkout URL for you to open in a Custom Tab. Google Play rules apply to digital goods sold this way.
+
+Paywall links from ads: when a Revnix paywall link has an app link, its Open button starts your app with `revnix_web=<code>` added. Pass the `Intent` data URI to `client.redeemWebPurchase(uri.toString())` in `onCreate` and `onNewIntent`; it returns false for links without a Revnix code.
 
 Consumable products: list their ids in `RevnixConfig.consumableProductIds` (a `Set<String>`) and the connector consumes them after Revnix records the purchase, so they can be bought again.
 

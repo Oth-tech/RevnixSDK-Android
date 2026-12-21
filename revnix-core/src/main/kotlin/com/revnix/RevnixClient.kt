@@ -49,6 +49,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -192,6 +193,19 @@ public class RevnixClient internal constructor(
     }
 
     public companion object {
+        private val WEB_CODE = Regex("[?&#]revnix_web=([^&#]+)")
+
+        internal fun webPurchaseCode(linkOrCode: String): String? {
+            val text = linkOrCode.trim()
+            val raw = WEB_CODE.find(text)?.groupValues?.get(1)
+            val code = if (raw == null) text else try {
+                URLDecoder.decode(raw, "UTF-8")
+            } catch (_: IllegalArgumentException) {
+                return null
+            }
+            return if (code.startsWith("rvx_web_")) code else null
+        }
+
         private const val EXPIRY_GRACE_MS = 3L * 24 * 3600 * 1000
         private const val ROLLBACK_TOLERANCE_MS = 5L * 60 * 1000
         private const val CACHE_CUSTOMERS = 4
@@ -1608,6 +1622,46 @@ public class RevnixClient internal constructor(
         }
         val reply = decode(JsonObject.serializer(), request("POST", listOf("v1", "checkout"), body))
         return reply["url"]?.jsonPrimitive?.content ?: throw RevnixError.BadResponse()
+    }
+
+    /**
+     * Gives a purchase made on a Revnix paywall link to the current customer.
+     * Pass the link your app was opened with (the link's Open button adds
+     * `revnix_web=<code>` to your app link) or the bare code. Returns false
+     * when it carries no Revnix code. A 404 (the payment has not reached
+     * Revnix yet) is retried on [RevnixConfig.readYourWritesDelays] before it
+     * is thrown; a 409 means another customer already redeemed the code.
+     */
+    public suspend fun redeemWebPurchase(linkOrCode: String): Boolean {
+        val code = webPurchaseCode(linkOrCode) ?: return false
+        val cid = customerId()
+        val body = buildJsonObject {
+            put("customerId", JsonPrimitive(cid))
+            put("code", JsonPrimitive(code))
+        }
+        var reply: JsonObject? = null
+        for (delayFor in config.readYourWritesDelays + null) {
+            try {
+                reply = decode(JsonObject.serializer(), request("POST", listOf("v1", "web-purchases", "redeem"), body))
+                break
+            } catch (err: RevnixError.NotFound) {
+                if (delayFor == null) throw err
+                delay(jittered(delayFor.inWholeMilliseconds))
+            }
+        }
+        val result = reply ?: return false
+        val canonical = result["customerId"]?.jsonPrimitive?.content ?: throw RevnixError.BadResponse()
+        adoptMergedId(cid, canonical)
+        invalidatePlacements()
+        val seq = result["seq"]?.jsonPrimitive?.longOrNull
+        if (seq != null && config.readYourWritesDelays.isNotEmpty()) {
+            try {
+                waitForEntitlements(seq)
+            } catch (err: RevnixError) {
+                diagnostic("redeemWebPurchase", err.toString())
+            }
+        }
+        return true
     }
 
     // MARK: - Transport

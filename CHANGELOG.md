@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `client.redeemWebPurchase(linkOrCode)` (revnix-core) gives a purchase made on a Revnix paywall link to the current customer. Pass the link your app was opened from the link's Open button (or the bare `rvx_web_` code). It returns false when the link carries no Revnix code, retries for a few seconds while the payment is still on its way, adopts the server's customer id and waits for the entitlement. A code another customer already redeemed throws `RevnixError.PurchaseBlocked`. Needs the `/v1/web-purchases/redeem` route on the server. Not in `revnix-kmp`.
+
 ## 2.3.9 (2026-12-19)
 
 No SDK changes. Version moved in lockstep with revnix-app release 4d5a3a8; the package contents are identical to 2.3.8.
