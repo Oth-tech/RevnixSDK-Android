@@ -140,6 +140,8 @@ public enum class RevnixPaywallEvent(public val wireName: String) {
     Error("error"),
 }
 
+public data class CancelReason(val id: String, val label: String, val placementKey: String?)
+
 // ——— GET /v1/placements/{key}/offering ———
 
 @Serializable

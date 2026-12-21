@@ -166,12 +166,14 @@ public class PlayBillingConnector internal constructor(
     /**
      * Launch the purchase flow. `obfuscatedAccountId` is set to the Revnix
      * customer id so the server-to-server RTDN self-identifies without the
-     * app having to reconcile anything.
+     * app having to reconcile anything. [oldPurchaseToken] replaces that
+     * subscription with time proration instead of adding a second one.
      */
     public fun launchPurchase(
         activity: Activity,
         productDetails: ProductDetails,
         offerToken: String? = null,
+        oldPurchaseToken: String? = null,
     ): BillingResult {
         val productParams = BillingFlowParams.ProductDetailsParams.newBuilder()
             .setProductDetails(productDetails)
@@ -181,6 +183,18 @@ public class PlayBillingConnector internal constructor(
         val params = BillingFlowParams.newBuilder()
             .setProductDetailsParamsList(listOf(productParams))
             .setObfuscatedAccountId(client.customerId())
+            .apply {
+                oldPurchaseToken?.let {
+                    setSubscriptionUpdateParams(
+                        BillingFlowParams.SubscriptionUpdateParams.newBuilder()
+                            .setOldPurchaseToken(it)
+                            .setSubscriptionReplacementMode(
+                                BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.WITH_TIME_PRORATION
+                            )
+                            .build()
+                    )
+                }
+            }
             .build()
 
         return billing.launchBillingFlow(activity, params)
@@ -199,12 +213,16 @@ public class PlayBillingConnector internal constructor(
      * acknowledged) the claim, [ProductNotFoundException] when Play has no such
      * product, and [BillingException] for any other Play failure.
      * [decisionId] is the resolve's `PlacementResolution.decisionId`, sent with
-     * the purchase.
+     * the purchase. With [replace], a subscription replaces the one other
+     * active subscription the device owns; it throws a [BillingException] with
+     * [BillingClient.BillingResponseCode.DEVELOPER_ERROR] when more than one is
+     * active.
      */
     public suspend fun purchase(
         activity: Activity,
         productId: String,
         decisionId: String? = null,
+        replace: Boolean = false,
     ): RegisterPurchaseResult? =
         withContext(Dispatchers.Main.immediate) {
             val lookups = mutableListOf<BillingResult>()
@@ -224,11 +242,28 @@ public class PlayBillingConnector internal constructor(
                     ProductNotFoundException(productId)
                 }
 
+            val oldPurchaseToken = if (replace && details.productType == BillingClient.ProductType.SUBS) {
+                val owned = billing.queryPurchasesAsync(
+                    QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.SUBS).build()
+                )
+                if (owned.billingResult.responseCode != BillingClient.BillingResponseCode.OK) {
+                    throw billingFailure(owned.billingResult)
+                }
+                replacedPurchaseToken(owned.purchasesList, productId)
+            } else {
+                null
+            }
+
             val deferred = CompletableDeferred<RegisterPurchaseResult?>()
             pending.put(productId, deferred)?.complete(null)
             if (decisionId != null) pendingDecisions[productId] = decisionId else pendingDecisions.remove(productId)
             // ponytail: first offer of the first base plan; take an offer token from the caller once a product sells several base plans.
-            val launched = launchPurchase(activity, details, details.subscriptionOfferDetails?.firstOrNull()?.offerToken)
+            val launched = launchPurchase(
+                activity,
+                details,
+                details.subscriptionOfferDetails?.firstOrNull()?.offerToken,
+                oldPurchaseToken,
+            )
             if (launched.responseCode == BillingClient.BillingResponseCode.OK) return@withContext deferred.await()
             pending.remove(productId)
             pendingDecisions.remove(productId)
@@ -349,6 +384,25 @@ public class PlayBillingConnector internal constructor(
     private fun diagnostic(op: String, message: String) {
         onDiagnostic?.invoke(RevnixDiagnostic(op, message))
     }
+}
+
+internal fun replacedPurchaseToken(owned: List<Purchase>, productId: String): String? {
+    val active = owned.filter { it.purchaseState == Purchase.PurchaseState.PURCHASED }
+    if (active.isEmpty()) {
+        throw BillingException(
+            BillingClient.BillingResponseCode.DEVELOPER_ERROR,
+            "no active Play subscription to replace",
+            isRetryable = false,
+        )
+    }
+    if (active.size > 1) {
+        throw BillingException(
+            BillingClient.BillingResponseCode.DEVELOPER_ERROR,
+            "more than one active subscription, nothing to replace",
+            isRetryable = false,
+        )
+    }
+    return active.singleOrNull()?.takeIf { productId !in it.products }?.purchaseToken
 }
 
 private val transientBillingCodes = setOf(

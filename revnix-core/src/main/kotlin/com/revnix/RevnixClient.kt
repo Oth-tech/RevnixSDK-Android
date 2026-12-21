@@ -137,7 +137,7 @@ public class RevnixClient internal constructor(
      * [implicitConfigRetryAt] keeps that retry from happening on every paywall
      * close of an offline session: one probe per minute.
      */
-    private var implicitConfigJob: Deferred<Pair<Set<String>, Map<String, JsonPrimitive>>>? = null
+    private var implicitConfigJob: Deferred<Triple<Set<String>, Map<String, JsonPrimitive>, List<CancelReason>>>? = null
     @Volatile private var implicitConfigRetryAt: Long = Long.MIN_VALUE
     private val implicitMutex = Mutex()
     private var lifecycleCancel: (() -> Unit)? = null
@@ -246,6 +246,7 @@ public class RevnixClient internal constructor(
 
         private val PREVIEW_TOKEN_REGEX = Regex("[?&]revnix_preview=([0-9a-f]{64})(?:[&#]|$)")
         private val TRACK_EVENT_NAME_REGEX = Regex("^[a-z0-9_]{1,64}$")
+        private val CANCEL_REASON_ID_REGEX = Regex("^[a-z0-9_]{1,32}$")
 
         private val PINNED_ENTITLEMENT_KEYS = listOf(
             "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEsVQ+iVnl3H7IWe6uma8VASdqlJ09SrtOIKpxB5vF1xF7f3nD+SBzXlse1+skTi/jv/CLa4fUz9qGfZ4T8M+Nhw==",
@@ -1451,12 +1452,14 @@ public class RevnixClient internal constructor(
      */
     public suspend fun flags(): Map<String, JsonPrimitive> = remoteConfig().second
 
-    private suspend fun remoteConfig(): Pair<Set<String>, Map<String, JsonPrimitive>> {
+    public suspend fun cancelReasons(): List<CancelReason> = remoteConfig().third
+
+    private suspend fun remoteConfig(): Triple<Set<String>, Map<String, JsonPrimitive>, List<CancelReason>> {
         val job = implicitMutex.withLock {
             implicitConfigJob ?: run {
                 // Inside the hold after a failure: answer "none" without a
                 // request.
-                if (config.now() < implicitConfigRetryAt) return emptySet<String>() to emptyMap()
+                if (config.now() < implicitConfigRetryAt) return Triple(emptySet(), emptyMap(), emptyList())
                 scope.async {
                     // The id does not change the answer — this route is
                     // customer-independent — it only picks the server's
@@ -1474,7 +1477,15 @@ public class RevnixClient internal constructor(
                     val flags = (obj["flags"] as? JsonObject)
                         ?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeIf { it !is JsonNull }?.let { k to it } }
                         ?.toMap() ?: emptyMap()
-                    placements to flags
+                    val cancelReasons = (obj["cancelReasons"] as? JsonArray).orEmpty().mapNotNull { element ->
+                        val reason = element as? JsonObject ?: return@mapNotNull null
+                        val id = (reason["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                        val label = (reason["label"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                        if (id == null || !CANCEL_REASON_ID_REGEX.matches(id) || label.isNullOrBlank()) return@mapNotNull null
+                        val placementKey = (reason["placementKey"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                        CancelReason(id, label, placementKey?.takeIf { it.isNotBlank() })
+                    }
+                    Triple(placements, flags, cancelReasons)
                 }.also { implicitConfigJob = it }
             }
         }
@@ -1485,7 +1496,7 @@ public class RevnixClient internal constructor(
             implicitConfigRetryAt = config.now() + IMPLICIT_CONFIG_RETRY_HOLD_MS
             bgFailures += 1
             diagnostic("implicitConfig", err.message.orEmpty())
-            emptySet<String>() to emptyMap()
+            Triple(emptySet(), emptyMap(), emptyList())
         }
     }
 

@@ -4,6 +4,7 @@
 
 ### Added
 
+- `RevnixCustomerCenterView` shows active subscriptions, restores purchases and runs a cancel flow that can show an offer before sending the customer to Google Play. Also adds `RevnixClient.cancelReasons()`, `showManageSubscriptions(context, productId)`, a `replace` option on `PlayBillingConnector.purchase` and an `oldPurchaseToken` option on `launchPurchase` that replace the current subscription instead of adding a second one. With `replace` set and no active Play subscription, `purchase` throws a `BillingException` and nothing is bought.
 - `client.redeemWebPurchase(linkOrCode)` (revnix-core) gives a purchase made on a Revnix paywall link to the current customer. Pass the link your app was opened from the link's Open button (or the bare `rvx_web_` code). It returns false when the link carries no Revnix code, retries for a few seconds while the payment is still on its way, adopts the server's customer id and waits for the entitlement. A code another customer already redeemed throws `RevnixError.PurchaseBlocked`. Needs the `/v1/web-purchases/redeem` route on the server. Not in `revnix-kmp`.
 
 ## 2.3.9 (2026-12-19)

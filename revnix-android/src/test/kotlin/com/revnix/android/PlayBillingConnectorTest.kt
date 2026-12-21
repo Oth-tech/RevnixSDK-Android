@@ -280,6 +280,23 @@ class PlayBillingConnectorTest {
         assertEquals(0, client.pendingPurchaseCount())
     }
 
+    @Test
+    fun `replace picks the one other active subscription and refuses when several are active`() {
+        assertNull(replacedPurchaseToken(listOf(purchase("pro", "tok_same")), "pro"))
+        assertEquals("tok_old", replacedPurchaseToken(listOf(purchase("basic", "tok_old")), "pro"))
+        val err = assertFailsWith<BillingException> {
+            replacedPurchaseToken(listOf(purchase("basic", "tok_a"), purchase("plus", "tok_b")), "pro")
+        }
+        assertEquals(BillingClient.BillingResponseCode.DEVELOPER_ERROR, err.responseCode)
+    }
+
+    @Test
+    fun `replace refuses when no Play subscription is active`() {
+        val err = assertFailsWith<BillingException> { replacedPurchaseToken(emptyList(), "pro") }
+        assertEquals(BillingClient.BillingResponseCode.DEVELOPER_ERROR, err.responseCode)
+        assertEquals("no active Play subscription to replace", err.message)
+    }
+
     private inner class FakeBilling : BillingClient() {
         private var purchaseQueries = 0
 
