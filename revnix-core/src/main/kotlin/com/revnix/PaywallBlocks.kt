@@ -328,6 +328,14 @@ public enum class BlockAction {
     }
 }
 
+/** Where a [BlockAction.Next] block goes. Null means the next screen in order. */
+public sealed interface BlockGoto {
+    /** An intro screen, by index into [PaywallBlockDoc.screens]. */
+    public data class Screen(public val index: Int) : BlockGoto
+
+    public data object Paywall : BlockGoto
+}
+
 /**
  * When a block is drawn, relative to the selected package (REV-262).
  *
@@ -390,6 +398,7 @@ public sealed class PaywallBlock {
         public val action: BlockAction? = null,
         override val selectedStyle: BlockStyle? = null,
         override val visibility: BlockVisibility? = null,
+        public val goto: BlockGoto? = null,
     ) : PaywallBlock()
 
     public data class Image(
@@ -404,6 +413,7 @@ public sealed class PaywallBlock {
         public val action: BlockAction? = null,
         override val selectedStyle: BlockStyle? = null,
         override val visibility: BlockVisibility? = null,
+        public val goto: BlockGoto? = null,
     ) : PaywallBlock()
 
     public data class ListBlock(
@@ -442,6 +452,7 @@ public sealed class PaywallBlock {
         public val action: BlockAction? = null,
         override val selectedStyle: BlockStyle? = null,
         override val visibility: BlockVisibility? = null,
+        public val goto: BlockGoto? = null,
     ) : PaywallBlock()
 
     public data class Links(
@@ -636,14 +647,18 @@ public data class PaywallBlockDoc(
             fun s(key: String) = o[key]?.stringOrNull
             fun b(key: String) = o[key]?.booleanOrNullSafe
             val action = BlockAction.from(s("action"))
+            val goto = if (s("goto") == "paywall") BlockGoto.Paywall else {
+                (o["goto"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull?.takeIf { it >= 0 }
+                    ?.let { BlockGoto.Screen(it) }
+            }
             // Valid on every block type (REV-262), so read once here.
             val selectedStyle = BlockStyle.from(o["selectedStyle"])
             val visibility = BlockVisibility.from(s("visibility"))
             return when (o["type"]?.stringOrNull) {
-                "text" -> PaywallBlock.Text(id, s("text") ?: "", style, action, selectedStyle, visibility)
+                "text" -> PaywallBlock.Text(id, s("text") ?: "", style, action, selectedStyle, visibility, goto)
                 "image" -> PaywallBlock.Image(
                     id, s("url"), s("shape"), s("fit"), s("placeholder"), style, action,
-                    selectedStyle, visibility,
+                    selectedStyle, visibility, goto,
                 )
                 "list" -> PaywallBlock.ListBlock(
                     id,
@@ -663,7 +678,7 @@ public data class PaywallBlockDoc(
                     BlockStyle.from(o["highlightStyle"]), style, selectedStyle, visibility,
                 )
                 "button" -> PaywallBlock.Button(
-                    id, s("label") ?: "", style, action, selectedStyle, visibility,
+                    id, s("label") ?: "", style, action, selectedStyle, visibility, goto,
                 )
                 "links" -> PaywallBlock.Links(
                     id, b("showRestore"), b("showTerms"), b("showPrivacy"),
@@ -1077,6 +1092,30 @@ private fun JsonElement.asObjectOrNull(): JsonObject? = runCatching { jsonObject
 
 @Suppress("unused")
 private fun JsonElement.asArrayOrNull(): JsonArray? = runCatching { jsonArray }.getOrNull()
+
+/**
+ * The screen a [BlockAction.Next] or [BlockAction.Back] tap on intro screen
+ * [index] leads to, where [screenCount] is the paywall. Null when the tap goes
+ * nowhere. [history] holds the screens visited before this one, newest last.
+ */
+public fun revnixStepScreen(
+    screenCount: Int,
+    index: Int,
+    action: BlockAction?,
+    goto: BlockGoto?,
+    history: List<Int>,
+): Int? {
+    if (index >= screenCount) return null
+    return when (action) {
+        BlockAction.Next -> when {
+            goto == BlockGoto.Paywall -> screenCount
+            goto is BlockGoto.Screen && goto.index in 0 until screenCount -> goto.index
+            else -> index + 1
+        }
+        BlockAction.Back -> history.lastOrNull() ?: (index - 1).takeIf { index > 0 }
+        else -> null
+    }
+}
 
 /**
  * Does this tree author a dismiss affordance that is CERTAIN to render?

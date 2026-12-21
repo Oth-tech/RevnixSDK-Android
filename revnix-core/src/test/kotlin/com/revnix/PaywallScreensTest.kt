@@ -52,6 +52,74 @@ class PaywallScreensTest {
         assertEquals("Continuar", assertIs<PaywallBlock.Button>(es.screens[0][1]).label)
     }
 
+    private fun step(index: Int, action: BlockAction, goto: BlockGoto?, history: List<Int> = emptyList()) =
+        revnixStepScreen(3, index, action, goto, history)
+
+    @Test
+    fun `next follows a valid goto forward, backward and to the paywall`() {
+        assertEquals(1, step(0, BlockAction.Next, BlockGoto.Screen(1)))
+        assertEquals(2, step(0, BlockAction.Next, BlockGoto.Screen(2)))
+        assertEquals(0, step(1, BlockAction.Next, BlockGoto.Screen(0)))
+        assertEquals(0, step(2, BlockAction.Next, BlockGoto.Screen(0)))
+        assertEquals(3, step(0, BlockAction.Next, BlockGoto.Paywall))
+        assertEquals(1, step(0, BlockAction.Next, null))
+    }
+
+    @Test
+    fun `next with an out of range goto falls back to the next screen`() {
+        assertEquals(1, step(0, BlockAction.Next, BlockGoto.Screen(3)))
+        assertEquals(1, step(0, BlockAction.Next, BlockGoto.Screen(-1)))
+        assertEquals(1, step(0, BlockAction.Next, BlockGoto.Screen(99)))
+    }
+
+    @Test
+    fun `back returns the last history entry, else the previous screen`() {
+        assertEquals(2, step(1, BlockAction.Back, null, listOf(2)))
+        assertEquals(1, step(2, BlockAction.Back, null, listOf(0, 1)))
+        assertEquals(0, step(1, BlockAction.Back, null))
+        assertNull(step(0, BlockAction.Back, null))
+    }
+
+    @Test
+    fun `a tap past the last intro screen does nothing`() {
+        assertNull(step(3, BlockAction.Next, BlockGoto.Screen(0)))
+        assertNull(step(3, BlockAction.Next, null))
+        assertNull(step(3, BlockAction.Back, null, listOf(1)))
+    }
+
+    private fun decodedGoto(type: String, raw: String): BlockGoto? {
+        val extra = when (type) {
+            "button" -> "\"label\":\"Go\","
+            "text" -> "\"text\":\"Go\","
+            else -> ""
+        }
+        val doc = parse("""{"blocks":[{"id":"b","type":"$type",$extra"action":"next","goto":$raw}]}""")
+        return when (val block = doc.blocks[0]) {
+            is PaywallBlock.Button -> block.goto
+            is PaywallBlock.Text -> block.goto
+            is PaywallBlock.Image -> block.goto
+            else -> error("unexpected block")
+        }
+    }
+
+    @Test
+    fun `goto decodes on button, text and image blocks`() {
+        for (type in listOf("button", "text", "image")) {
+            assertEquals(BlockGoto.Paywall, decodedGoto(type, "\"paywall\""), type)
+            assertEquals(BlockGoto.Screen(2), decodedGoto(type, "2"), type)
+            assertEquals(BlockGoto.Screen(0), decodedGoto(type, "0"), type)
+        }
+    }
+
+    @Test
+    fun `a goto that is not an integer or paywall decodes as absent`() {
+        for (type in listOf("button", "text", "image")) {
+            for (raw in listOf("-1", "0.5", "\"1\"", "\"intro\"", "true", "null", "{}")) {
+                assertNull(decodedGoto(type, raw), "$type $raw")
+            }
+        }
+    }
+
     @Test
     fun `close is detected per screen`() {
         val screens = parse(example).screens
