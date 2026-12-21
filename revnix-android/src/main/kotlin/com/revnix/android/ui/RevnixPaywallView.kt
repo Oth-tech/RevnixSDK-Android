@@ -247,6 +247,7 @@ public class RevnixPaywallView @JvmOverloads constructor(
     private val carouselPages = mutableMapOf<String, Int>()
     private val videoPositions = mutableMapOf<String, Int>()
     private var currentScreen = 0
+    private var screenHistory = emptyList<Int>()
 
     /** Whether the last render drew a designed (block) paywall. */
     private var blockPaywall: Boolean = false
@@ -366,6 +367,7 @@ public class RevnixPaywallView @JvmOverloads constructor(
         this.carouselPages.clear()
         this.videoPositions.clear()
         this.currentScreen = 0
+        this.screenHistory = emptyList()
         this.selectedPackageId = selectedPackageId
         // A rebind is a new display, so the previous one's beacon must not
         // leak into it and mis-pair the next close (REV-252). Cancelling is
@@ -1630,8 +1632,10 @@ public class RevnixPaywallView @JvmOverloads constructor(
                     carouselPages = carouselPages,
                     videoPositions = videoPositions,
                     screen = currentScreen,
-                    onScreen = { index ->
+                    screenHistory = screenHistory,
+                    onScreen = { index, history ->
                         currentScreen = index
+                        screenHistory = history
                         render()
                     },
                 ),

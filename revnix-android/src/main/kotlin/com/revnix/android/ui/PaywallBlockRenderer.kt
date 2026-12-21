@@ -66,6 +66,7 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import com.revnix.BlockAction
+import com.revnix.BlockGoto
 import com.revnix.BlockDimension
 import com.revnix.BlockPackage
 import com.revnix.BlockSelectionContext
@@ -89,6 +90,7 @@ import com.revnix.revnixIsBlockVisible
 import com.revnix.revnixPackageContext
 import com.revnix.revnixParseCssGradients
 import com.revnix.revnixResolveTags
+import com.revnix.revnixStepScreen
 import com.revnix.revnixTimerRemaining
 import com.revnix.revnixTimerText
 import com.revnix.revnixToggleState
@@ -144,7 +146,8 @@ internal class BlockContext(
     /** Each video's playback position in ms by block id, kept across selection rebuilds. */
     val videoPositions: MutableMap<String, Int> = mutableMapOf(),
     val screen: Int = 0,
-    val onScreen: (Int) -> Unit = {},
+    val screenHistory: List<Int> = emptyList(),
+    val onScreen: (Int, List<Int>) -> Unit = { _, _ -> },
 )
 
 /**
@@ -375,9 +378,9 @@ internal class PaywallBlockRenderer(
         val view: View = when (block) {
             is PaywallBlock.Text -> textView(
                 revnixResolveTags(block.text, pkg, ctx.packages), style,
-            ).also { actionOnTap(it, block.action) }
+            ).also { actionOnTap(it, block.action, block.goto) }
 
-            is PaywallBlock.Image -> imageSlot(block, style).also { actionOnTap(it, block.action) }
+            is PaywallBlock.Image -> imageSlot(block, style).also { actionOnTap(it, block.action, block.goto) }
 
             is PaywallBlock.ListBlock -> listColumn(block, style)
 
@@ -707,18 +710,18 @@ internal class PaywallBlockRenderer(
         return column
     }
 
-    private fun actionOnTap(view: View, action: BlockAction?) {
-        val handler = actionHandler(action) ?: return
+    private fun actionOnTap(view: View, action: BlockAction?, goto: BlockGoto?) {
+        val handler = actionHandler(action, goto) ?: return
         view.isClickable = true
         if (action == BlockAction.Close) view.contentDescription = "Close"
         view.setOnClickListener { handler() }
     }
 
-    private fun actionHandler(action: BlockAction?): (() -> Unit)? = when (action) {
-        BlockAction.Close -> ctx.onClose
-        BlockAction.Next -> if (onIntro) { { ctx.onScreen(ctx.screen + 1) } } else null
-        BlockAction.Back -> if (onIntro && ctx.screen > 0) { { ctx.onScreen(ctx.screen - 1) } } else null
-        null -> null
+    private fun actionHandler(action: BlockAction?, goto: BlockGoto?): (() -> Unit)? {
+        if (action == BlockAction.Close) return ctx.onClose
+        val to = revnixStepScreen(doc.screens.size, ctx.screen, action, goto, ctx.screenHistory) ?: return null
+        val history = if (action == BlockAction.Next) ctx.screenHistory + ctx.screen else ctx.screenHistory.dropLast(1)
+        return { ctx.onScreen(to, history) }
     }
 
     /**
@@ -733,7 +736,7 @@ internal class PaywallBlockRenderer(
         // A button the design marks as the close dismisses instead of buying,
         // and takes no accent fill: the CTA must stay the one accented thing
         // on the screen, or a "Not now" competes with "Subscribe" for the eye.
-        val handler = actionHandler(block.action)
+        val handler = actionHandler(block.action, block.goto)
         val closes = block.action == BlockAction.Close && handler != null
         val navigates = block.action == BlockAction.Next || block.action == BlockAction.Back
         val busy = ctx.loading && !closes && !navigates
