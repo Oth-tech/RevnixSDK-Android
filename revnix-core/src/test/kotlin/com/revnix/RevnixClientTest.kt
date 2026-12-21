@@ -305,6 +305,53 @@ class RevnixClientTest {
         assertTrue(makeClient().flags().isEmpty())
     }
 
+    @Test
+    fun `cancelReasons decodes and drops bad ids and empty labels`() = runBlocking {
+        route("/v1/config" to {
+            json(
+                200,
+                """{"revision":1,"implicitPlacements":[],"flags":{},"cancelReasons":[
+                {"id":"too_expensive","label":"It costs too much","placementKey":"cancel_discount"},
+                {"id":"other","label":"Something else","placementKey":" "},
+                {"id":"Bad-Id","label":"Dropped"},
+                {"id":7,"label":"Number id"},
+                {"id":"num_label","label":5},
+                {"id":"no_label","label":""},
+                {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","label":"Too long"},
+                {"id":"ok\n","label":"Newline"},
+                {"id":"empty_key","label":"Empty key","placementKey":""}]}""",
+            )
+        })
+        assertEquals(
+            listOf(
+                CancelReason("too_expensive", "It costs too much", "cancel_discount"),
+                CancelReason("other", "Something else", null),
+                CancelReason("empty_key", "Empty key", null),
+            ),
+            makeClient().cancelReasons(),
+        )
+    }
+
+    @Test
+    fun `cancelReasons then flags makes one config request`() = runBlocking {
+        val calls = AtomicInteger(0)
+        route("/v1/config" to {
+            calls.incrementAndGet()
+            json(200, """{"revision":1,"implicitPlacements":[],"flags":{"a":true},"cancelReasons":[{"id":"other","label":"Something else"}]}""")
+        })
+        val client = makeClient()
+        assertEquals(1, client.cancelReasons().size)
+        assertEquals(true, client.flags()["a"]?.content?.toBoolean())
+        assertEquals(1, calls.get())
+    }
+
+    @Test
+    fun `cancelReasons is empty when the server sends none or fails`() = runBlocking {
+        route("/v1/config" to onceThen(json(200, """{"revision":1,"implicitPlacements":[]}""")) { json(500, """{"error":"boom"}""") })
+        assertTrue(makeClient().cancelReasons().isEmpty())
+        assertTrue(makeClient().cancelReasons().isEmpty())
+    }
+
     // MARK: - Entitlement cache (spec: "C7 entitlement cache")
 
     @Test
