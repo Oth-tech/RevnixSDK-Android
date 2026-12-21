@@ -36,7 +36,7 @@ Requires Android minSdk 24 and JDK 17.
 |---|---|
 | `revnix-core` | Pure JVM client: entitlements, cache policy, purchases, retry queue. No Android dependency, so the resilience matrix runs as a plain JVM test task. |
 | `revnix-android` | Play Billing 8 glue (`PlayBillingConnector`), install referrer readers (`InstallReferrers`, `PlayInstallReferrer`), `AndroidStorage`, `AndroidLifecycle`, `AndroidDeviceFacts` (app version, debuggable flag, reinstall `deviceKey`), and the `RevnixPaywallView` renderer. |
-| `revnix-kmp` | Kotlin Multiplatform build of the same client: identical resilience policy, but only entitlements, purchases and the retry queue, `resolvePlacement`, `registerInstall`, `logPaywallShown` and `resolveDeepLink`. No deep links (`handleDeepLink`, `getLastDeepLink`, deferred links), no install referrer, no attribution read-back, no ad revenue, no custom events (`track`), no `setAttributes`, no `checkout`, no `identify`, no `flags`, no `setAttribution`/`setPushToken`, no `preload`/`flushEvents`, no paywall close or interaction events, no implicit placements and no paywall view. Ktor transport instead of OkHttp. Targets `jvm`, `androidTarget`, `iosX64`, `iosArm64`, `iosSimulatorArm64`. Use it from a shared KMP module; use `revnix-core` + `revnix-android` from an Android-only app. |
+| `revnix-kmp` | Kotlin Multiplatform build of the same client: identical resilience policy, but only entitlements, purchases and the retry queue, `resolvePlacement`, `registerInstall`, `logPaywallShown` and `resolveDeepLink`. No deep links (`handleDeepLink`, `getLastDeepLink`, deferred links), no install referrer, no attribution read-back, no ad revenue, no custom events (`track`), no `setAttributes`, no `checkout`, no `identify`, no `flags`, no `setAttribution`/`setPushToken`, no `preload`/`flushEvents`, no paywall close or interaction events, no implicit placements, no paywall view and no Customer Center (`cancelReasons`, `showManageSubscriptions`, `RevnixCustomerCenterView`). Ktor transport instead of OkHttp. Targets `jvm`, `androidTarget`, `iosX64`, `iosArm64`, `iosSimulatorArm64`. Use it from a shared KMP module; use `revnix-core` + `revnix-android` from an Android-only app. |
 
 Also public, for less common cases:
 
@@ -199,6 +199,31 @@ calls you, you perform the dismissal, and with `client` set it reports
 (default: the device's); `RevnixClient.setLocale(tag)` (`null` clears it)
 forces that language for every paywall rendered after the call app-wide, but
 the view's own `locale` still wins for that view.
+
+### Customer Center
+
+`RevnixCustomerCenterView` shows the customer's active subscriptions, a restore button and a cancel flow. When they cancel, it asks why, using the reasons set in the dashboard. A reason with a placement shows that placement's paywall as an offer. Otherwise the view opens Google Play's subscriptions page. Place it the way you place `RevnixPaywallView` and remove it in `onClose`.
+
+```kotlin
+val center = RevnixCustomerCenterView(context)
+center.bind(
+    client = client,
+    onPurchase = { packageId -> billing.purchase(activity, productIdFor(packageId), replace = true) != null },
+    packages = { resolution -> storePackagesFor(resolution) },
+    onRestore = { billing.restore() },
+    onClose = { container.removeView(center) },
+)
+container.addView(center)
+```
+
+`onPurchase` returns true when the purchase went through. Pass `replace = true` so the offer replaces the current Play subscription instead of adding a second one; with more than one active subscription `purchase` throws a `BillingException` and nothing is bought. `packages` gives the offer's rows with store prices. `onRestore` returns how many purchases it restored; without it no restore button is drawn. The view sends these events through `track`: `cancel_started`, `cancel_reason_<id>`, `cancel_saved_<id>` and `cancel_left_<id>`. `client.cancelReasons()` returns the reasons on their own, and `showManageSubscriptions(context, productId)` opens the Play page from anywhere.
+
+Known limits:
+
+- The screen is English only.
+- A subscriber who bought on another store or on the web is sent to Google Play's subscriptions page.
+- A subscription in billing retry or on hold counts as not active, so Cancel is hidden.
+- With more than one active subscription, `purchase(replace = true)` throws and nothing is bought.
 
 ### Reporting a display you render yourself
 
