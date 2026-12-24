@@ -11,7 +11,7 @@ plugins {
 
 allprojects {
     group = "io.revnix"
-    version = "2.3.11"
+    version = "2.3.12"
 }
 
 subprojects {
